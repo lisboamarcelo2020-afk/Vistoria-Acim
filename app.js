@@ -1,5 +1,5 @@
 'use strict';
-const $=id=>document.getElementById(id), fields=['address','owner','date','time','type','code','purpose','inspector','streetNumber','inspectionKind','tenant','guaranteeType','guaranteeResponsible'];
+const $=id=>document.getElementById(id), fields=['address','owner','date','time','type','code','purpose','inspector','streetNumber','inspectionKind','tenant','guaranteeType','guaranteeResponsible','keyCount','keyDetails','agencySigner','ownerDocument','tenantDocument','witness1','witness1Document','witness2','witness2Document'];
 let state={property:{},rooms:[]},editing=-1,db,sharedPreview=null,propertyFromRooms=false,reportReturnTo='rooms';
 const uid=()=>crypto.randomUUID?.()||String(Date.now()+Math.random());
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16,7 +16,7 @@ async function persist(){try{syncHighlightNames();if(state.inspectionId||Object.
 function fillProperty(){fields.forEach(f=>{if($(f))$(f).value=state.property[f]||''});updateRentalFields();const locked=state.status==='finalizada'||!!state.finalizedAt;$('code').readOnly=locked;$('code').setAttribute('aria-readonly',String(locked));$('codeHint').textContent=locked?'Código bloqueado: esta vistoria já foi finalizada.':'Pode ser alterado até a finalização.';$('inspectionNumber').textContent=acimNumber(state);$('inspectionStatus').value=state.status==='finalizada'?'finalizada':state.status==='aguardando'?'aguardando':'andamento';$('inspectionStatus').disabled=locked}
 
 function collectProperty(){fields.forEach(f=>{if(!$(f))return;if(f==='code'&&(state.status==='finalizada'||state.finalizedAt))return;state.property[f]=$(f).value.trim()});if(state.status!=='finalizada'&&!state.finalizedAt)state.status=$('inspectionStatus').value}
-function validateProperty(){collectProperty();for(const f of propertyRequirements(state))if(!state.property[f]){alert('Preencha os campos obrigatórios, incluindo o número (ou S/N) e o tipo de vistoria nos novos registros.');$(f).focus();return false}return true}
+function validateProperty(){collectProperty();if(!validKeyCount(state.property.keyCount)){alert('Informe uma quantidade inteira de chaves, igual ou maior que zero.');$('keyCount').focus();return false}for(const f of propertyRequirements(state))if(!state.property[f]){alert('Preencha os campos obrigatórios, incluindo o número (ou S/N) e o tipo de vistoria nos novos registros.');$(f).focus();return false}return true}
 function propertyRequirements(report){
  return ['address','owner','date','type','code','purpose',...(report.itemWorkflow?['streetNumber','inspectionKind','inspector']:[])];
 }
@@ -57,11 +57,11 @@ function renderPhotos(){const el=$('photoList');el.innerHTML='';const room=curre
  if(photo.id&&room.items?.some(item=>item.photoIds?.includes(photo.id))){
   alert('Retire o vínculo com o item vistoriado antes de excluir esta foto.');return;
  }
- room.photos.splice(i,1);room.analysisStale=true;await persist();renderPhotos();renderSuggestion()};d.append(img,b);el.append(d)});renderRoomHighlights()}
+ room.photos.splice(i,1);room.analysisStale=true;await persist();renderPhotos();renderSuggestion()};const caption=document.createElement('span');caption.textContent='Foto '+(i+1);d.append(img,caption,b);el.append(d)});renderRoomHighlights()}
 async function saveRoom(next){if(!await captureEditor())return;renderRooms();next?openEditor(-1):show('rooms')}
 async function readPhoto(file){let source,url;const canvas=document.createElement('canvas');try{if(window.createImageBitmap){try{source=await createImageBitmap(file,{resizeWidth:1600,resizeQuality:'high'})}catch{}}if(!source){url=URL.createObjectURL(file);source=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('Imagem incompatível. Use JPEG ou PNG.'));img.src=url})}const scale=Math.min(1,1600/source.width,1600/source.height);canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.78),width=canvas.width,height=canvas.height;canvas.width=240;canvas.height=Math.max(1,Math.round(240*height/width));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);return {data,thumbnail:canvas.toDataURL('image/jpeg',.65),width,height,name:file.name}}finally{source?.close?.();if(url)URL.revokeObjectURL(url);canvas.width=canvas.height=1}}
 function formattedDate(s){if(!s)return '';const [y,m,d]=s.split('-').map(Number);return new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(y,m-1,d))}
-function buildReport(report=state){const state=report;const p=state.property;let html=acimHead('Relatório de Vistoria de Imóvel')+`<div class="meta"><div><strong>Número da vistoria:</strong> ${escape(acimNumber(state))}</div><div><strong>Situação:</strong> ${escape(acimStatus(state))}</div>`;for(const [title,key] of [['Endereço','address'],['Número','streetNumber'],['Tipo de vistoria','inspectionKind'],['Proprietário','owner'],['Data e dia','date'],['Horário','time'],['Tipo de imóvel','type'],['Código','code'],['Finalidade','purpose'],['Responsável','inspector']])html+=`<div><strong>${title}:</strong> ${escape(key==='date'?formattedDate(p[key]):p[key]||'—')}</div>`;html+=rentalReportFields(p)+'</div><p>Registro descritivo baseado nas informações e fotos inseridas durante a vistoria.</p>';state.rooms.forEach((r,i)=>{html+=`<section class="p-room"><h2>${i+1}. ${escape(r.name)}</h2><p>${escape(r.notes)||'Sem observações registradas.'}</p>${reportRoomHighlights(r)}`;r.photos.forEach((photo,j)=>{html+=`<img class="report-photo" src="${escape(photo.data)}" alt="${escape(r.name)} - foto ${j+1}">`});html+='</section>'+reportItems(r)});html+=itemSummary(state)+`<footer>${acimContacts()}<br><br>Relatório gerado em ${escape(new Date().toLocaleString('pt-BR'))}. As condições descritas devem ser conferidas pelo responsável antes do uso ou assinatura.<br><br>________________________________<br>Responsável pela vistoria</footer>`;$('print').innerHTML=html;$('summary').textContent=`${acimNumber(state)} · Imóvel ${p.code} · ${state.rooms.length} cômodo(s) · ${state.rooms.reduce((n,r)=>n+r.photos.length,0)} foto(s)`}
+function buildReport(report=state){const state=report;const p=state.property;let html=acimHead('Relatório de Vistoria de Imóvel')+`<div class="meta"><div><strong>Número da vistoria:</strong> ${escape(acimNumber(state))}</div><div><strong>Situação:</strong> ${escape(acimStatus(state))}</div>`;for(const [title,key] of [['Endereço','address'],['Número','streetNumber'],['Tipo de vistoria','inspectionKind'],['Proprietário','owner'],['Data e dia','date'],['Horário','time'],['Tipo de imóvel','type'],['Código','code'],['Finalidade','purpose'],['Responsável','inspector']])html+=`<div><strong>${title}:</strong> ${escape(key==='date'?formattedDate(p[key]):p[key]||'—')}</div>`;html+=rentalReportFields(p)+'</div><p>Registro descritivo baseado nas informações e fotos inseridas durante a vistoria.</p>';state.rooms.forEach((r,i)=>{html+=`<section class="p-room"><h2>${i+1}. ${escape(r.name)}</h2><p>${escape(r.notes)||'Sem observações registradas.'}</p>${reportRoomHighlights(r)}`;r.photos.forEach((photo,j)=>{html+=`<img class="report-photo" src="${escape(photo.data)}" alt="${escape(r.name)} - foto ${j+1}">`});html+='</section>'+reportItems(r)});html+=itemSummary(state)+closingReport(state)+`<footer>${acimContacts()}<br><br>Relatório gerado em ${escape(new Date().toLocaleString('pt-BR'))}. As condições descritas devem ser conferidas pelo responsável antes do uso ou assinatura.</footer>`;$('print').innerHTML=html;$('summary').textContent=`${acimNumber(state)} · Imóvel ${p.code} · ${state.rooms.length} cômodo(s) · ${state.rooms.reduce((n,r)=>n+r.photos.length,0)} foto(s)`}
 $('new').onclick=async()=>{if(state.rooms.length&&!confirm('Iniciar uma nova vistoria? O rascunho atual será substituído. Exporte uma cópia se precisar guardá-lo.'))return;if(!await acimArchiveCurrent(state.status||'andamento'))return;state={property:{date:new Date().toLocaleDateString('en-CA')},rooms:[],status:'aguardando',inspectionId:uid(),itemWorkflow:true,createdAt:new Date().toISOString()};if(!await persist())return;fillProperty();show('property')};
 $('resume').onclick=()=>acimShowLibrary('open','Vistorias em aberto');$('backHome').onclick=returnToHome;
 $('toRooms').onclick=async()=>{if(!validateProperty())return;if(state.status!=='finalizada')state.status='andamento';await persist();renderRooms();show('rooms')};$('editProperty').onclick=()=>{propertyFromRooms=true;fillProperty();show('property')};
@@ -90,6 +90,7 @@ if(currentRoom()===room){
 }await persist()}catch(e){if(currentRoom()===room)$('aiStatus').textContent=e.name==='AbortError'?'A análise demorou demais. Tente novamente.':'Não foi possível analisar: '+e.message}finally{clearTimeout(timer);delete room.aiPending;if(currentRoom()===room)$('analyze').disabled=false}};
 $('photos').onchange=async e=>{const files=[...e.target.files];if(!files.length)return;const room=await captureEditor();if(!room){e.target.value='';return}$('photos').disabled=true;try{for(const file of files){room.photos.push({id:uid(),...await readPhoto(file)});room.analysisStale=true;if(!await persist())break}if(currentRoom()===room)renderPhotos()}catch(err){alert('Não foi possível abrir uma das fotos: '+err.message)}finally{$('photos').disabled=false;e.target.value=''}};
 $('finish').onclick=async()=>{if(!state.rooms.length)return alert('Adicione pelo menos um cômodo.');
+if(!validKeyCount(state.property.keyCount)){fillProperty();show('property');validateProperty();return}
 if(state.itemWorkflow&&propertyRequirements(state).some(field=>!state.property[field])){
  fillProperty();show('property');validateProperty();return;
 }
@@ -396,7 +397,8 @@ async function printReport(target){
  const fits=()=>content.scrollHeight<=content.clientHeight+1;
  newPage();
  for(const node of source){
-  if(!node.classList.contains('p-room')){content.append(node);if(!fits()){node.remove();newPage().append(node)}continue}
+  if(!node.classList.contains('p-room') && !node.classList.contains('print-item')){content.append(node);if(!fits()){node.remove();newPage().append(node)}continue}
+  if(node.classList.contains('print-item')){content.append(node);if(!fits()){node.remove();newPage().append(node)}if(!fits())throw new Error('O item excede uma página. Reduza o texto ou as fotos vinculadas.');continue}
   const title=node.querySelector('h2')?.textContent||'Ambiente';
   const photos=[...node.querySelectorAll('.report-photo')];const text=[...node.querySelectorAll('p,h3')].map(x=>x.textContent).join('\n\n');
   // Each room starts on its own sheet. Long descriptions keep space for photos.
@@ -505,8 +507,9 @@ function renderItems() {
 
 function openItem(room, item) {
  activeItem = {room, item};
- const fields = {itemName:'name',itemLocation:'location',itemCondition:'condition',itemTest:'test',itemNote:'note',itemHighlight:'highlight'};
+ const fields = {itemName:'name',itemLocation:'location',itemCondition:'condition',itemTest:'test',itemNote:'note',itemHighlight:'highlight',itemTestDetails:'testDetails',itemTestSource:'testSource',itemTestBy:'testBy',itemTestDate:'testDate'};
  for (const [id, key] of Object.entries(fields)) $(id).value = item?.[key] || '';
+ $('itemTestSource').value = item?.testSource || 'Conferido no local';
  $('deleteItem').hidden = !item;
  const photos = $('itemPhotos');
  photos.replaceChildren();
@@ -550,7 +553,7 @@ $('itemForm').onsubmit = event => {
 $('itemHome').onclick = async () => {
  if ($('saveItem').disabled) return;
  const empty = !activeItem.item && !$('itemName').value.trim() && !$('itemLocation').value.trim() &&
-  !$('itemCondition').value && !$('itemTest').value && !$('itemNote').value.trim() &&
+  !$('itemCondition').value && !$('itemTest').value && !$('itemNote').value.trim() && !$('itemTestDetails').value.trim() && !$('itemTestBy').value.trim() && !$('itemTestDate').value &&
   !$('itemHighlight').value && !$('itemPhotos').querySelector('input:checked');
  if (empty) $('itemDialog').close();
  else if (!$('itemForm').reportValidity() || !await saveInspectionItem()) return;
@@ -564,8 +567,10 @@ async function saveInspectionItem() {
   id: item?.id || uid(), name: $('itemName').value.trim(), location: $('itemLocation').value.trim(),
   condition: $('itemCondition').value, test: $('itemTest').value, note: $('itemNote').value.trim(),
   highlight: $('itemHighlight').value, photoIds,
+  testDetails: $('itemTestDetails').value.trim(), testSource: $('itemTestSource').value, testBy: $('itemTestBy').value.trim(), testDate: $('itemTestDate').value,
  };
  if (!saved.name || !saved.location) return alert('Informe o item e a localização.');
+ if (['Funcionando','Funcionando parcialmente','Não funciona'].includes(saved.test) && (!saved.testDetails || !saved.testBy || !saved.testDate)) return alert('Informe o resultado detalhado, o responsável ou fonte e a data do teste.');
  if (photoIds.length > 2) return alert('Selecione até duas fotos do ponto.');
  if (needsAttention(saved) && !saved.note) {
   alert('Descreva a ressalva ou informe o motivo de o item não ter sido observado ou testado.');
@@ -595,7 +600,7 @@ $('deleteItem').onclick = async () => {
 };
 
 function needsAttention(item) {
- return ['Com ressalva','Não observado'].includes(item.condition) ||
+ return ['Com ressalva','Não observado','Ausente'].includes(item.condition) ||
   ['Funcionando parcialmente','Não funciona','Não testado'].includes(item.test);
 }
 
@@ -654,14 +659,15 @@ function reportItems(room, printing = true, period = '') {
  return (room?.items || []).map(item => {
   const title = [period, room.name, item.name].filter(Boolean).join(' — ');
   const photos = room.photos.filter(photo => item.photoIds?.includes(photo.id)).map(photo => {
-   const label = 'Foto ' + (room.photos.indexOf(photo) + 1) + ' do ambiente';
+   const label = room.name + ' • Foto ' + (room.photos.indexOf(photo) + 1);
    return `<figure style="margin:0"><img src="${escape(photo.data)}" alt="${escape(label)}"><figcaption>${escape(label)}</figcaption></figure>`;
   }).join('');
   return `<section class="${printing ? 'print-item' : 'room-item'}">
    <h3>${escape(title)}</h3>
-   <p><strong>Localização:</strong> ${escape(item.location)}<br>
-   <strong>Condição visual:</strong> ${escape(item.condition)}<br>
-   <strong>Teste presencial:</strong> ${escape(item.test)}</p>
+   <p><strong>Localização:</strong> ${escape(item.location)}</p>
+   <table class="item-assessment"><thead><tr><th>Estado de conservação</th><th>Teste presencial</th></tr></thead><tbody><tr><td>${escape(item.condition || 'Não informado')}</td><td>${escape(item.test || 'Não informado')}</td></tr></tbody></table>
+   ${item.testDetails ? `<p><strong>Resultado do teste:</strong> ${escape(item.testDetails)}</p>` : ''}
+   <p><strong>Origem do teste:</strong> ${escape(item.testSource || 'Não informada')}${item.testBy ? ' • ' + escape(item.testBy) : ''}${item.testDate ? ' • ' + escape(formattedDate(item.testDate)) : ''}</p>
    ${item.note ? `<p>${escape(item.note)}</p>` : ''}
    ${photos ? `<div class="report-photo-grid">${photos}</div>` : '<p>Sem foto vinculada ao item.</p>'}
   </section>`;
@@ -672,12 +678,13 @@ function itemSummary(report) {
  const entries = report.rooms.flatMap(room => (room.items || []).map(item => ({room, item})));
  if (!entries.length) return '';
  const attention = entries.filter(({item}) => needsAttention(item) || item.highlight === 'Ponto de atenção');
- const positive = entries.filter(entry => !attention.includes(entry));
+ const positive = entries.filter(entry => !attention.includes(entry) && entry.item.condition === 'Bom estado' && ['Funcionando','Não se aplica'].includes(entry.item.test));
+ const pending = entries.filter(entry => !attention.includes(entry) && !positive.includes(entry));
  const lines = list => list.map(({room, item}) =>
   `<p>${escape([room.name, item.name, item.location, item.condition, item.test, item.note].filter(Boolean).join(' · '))}</p>`).join('') || '<p>Nenhum item nesta seção.</p>';
  return `<section class="p-room"><h2>Resumo dos itens vistoriados</h2>
   <h3>Pontos de atenção</h3>${lines(attention)}
-  <h3>Condições favoráveis</h3>${lines(positive)}</section>`;
+  <h3>Condições favoráveis</h3>${lines(positive)}<h3>Registros incompletos</h3>${lines(pending)}</section>`;
 }
 
 
@@ -748,3 +755,36 @@ function rentalReportFields(property) {
  return fields.filter(([title, value]) => title && value)
   .map(([title, value]) => `<div><strong>${escape(title)}:</strong> ${escape(value)}</div>`).join('');
 }
+
+function closingReport(report) {
+ const p = report.property || {};
+ const signature = (role, name, doc) => `<section class="signature-block"><p class="signature-line">${escape(role)}: ${escape(name || '________________________________')}${doc ? '\nDocumento: ' + escape(doc) : ''}</p></section>`;
+ return `<section class="p-room"><h2>Fechamento — chaves e assinaturas</h2><p>Quantidade total de chaves: ${escape(p.keyCount === '' || p.keyCount == null ? 'Não informada' : p.keyCount)}\nIdentificação e conferência: ${escape(p.keyDetails || 'Não informadas')}</p><p>Assinaturas após conferência do relatório e dos registros presenciais.</p></section>` +
+ signature('Administradora', p.agencySigner || 'Acim Adm. e Consultoria de Imóveis Ltda.') +
+ signature('Proprietário / locador', p.owner, p.ownerDocument) +
+ (p.purpose === 'Locação' ? signature('Locatário', p.tenant, p.tenantDocument) : '') +
+ signature('Responsável pela vistoria', p.inspector) +
+ signature('Testemunha 1', p.witness1, p.witness1Document) + signature('Testemunha 2', p.witness2, p.witness2Document);
+}
+
+$('supplementFile').onchange = async event => {
+ const file = event.target.files[0]; if (!file) return;
+ try {
+  const supplement = JSON.parse(await file.text());
+  const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (supplement.format !== 'acim-complemento-v1' || !Array.isArray(supplement.rooms)) throw new Error('Complemento inválido.');
+  for (const field of ['code','address','streetNumber','date']) if (!supplement.property?.[field] || normalize(state.property[field]) !== normalize(supplement.property[field])) throw new Error('Este complemento pertence a outro imóvel ou data. Confira código, endereço, número e data.');
+  if (state.appliedSupplements?.includes(supplement.id)) throw new Error('Este complemento já foi incorporado.');
+  const mapped = supplement.rooms.map(entry => ({entry, room:state.rooms.find(room => !room.parentRoomId && normalize(room.name.replace(/^\d+[. -]*/, '')) === normalize(entry.name))}));
+  if(mapped.some(({room}) => !room)) throw new Error('Confira os nomes dos ambientes antes de importar: ' + supplement.rooms.map(room=>room.name).join(', '));
+  if(!confirm('Incorporar os registros transcritos do Word, mantendo as descrições e fotos atuais? A identificação das portas continuará pendente de conferência.')) return;
+  const previous = structuredClone(state);
+  for(const {entry,room} of mapped) room.items = [...(room.items || []), ...entry.items.map(item => ({...item,id:uid(),photoIds:[]}))];
+  for(const [key,value] of Object.entries(supplement.closing || {})) if(fields.includes(key) && !state.property[key]) state.property[key]=String(value);
+  state.appliedSupplements = [...(state.appliedSupplements || []), supplement.id];
+  if(!await persist()){state=previous;return}
+  fillProperty(); renderRooms(); alert('Complemento incorporado ao rascunho. Confira as portas, vincule as fotos aos itens e revise as chaves e os testes antes de finalizar e compartilhar.');
+ } catch(error) {alert(error.message)} finally {event.target.value=''}
+};
+
+function validKeyCount(value){return value == null || value === '' || (/^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)))}
