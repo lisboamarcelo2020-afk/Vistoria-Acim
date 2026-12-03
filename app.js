@@ -12,7 +12,39 @@ function show(id){if(id!=='editor')cancelDictation();if(id!=='property')property
 function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('vistoria-acim',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 function get(key){return new Promise((res,rej)=>{const q=db.transaction('data').objectStore('data').get(key);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}
 function put(key,val){return new Promise((res,rej)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put(val,key);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('Gravação interrompida'))})}
-async function persist(){try{syncHighlightNames();if(state.inspectionId||Object.keys(state.property||{}).length||state.rooms?.length)await acimEnsureNumber(state);await put('draft',JSON.parse(JSON.stringify(state,(k,v)=>k==='aiPending'?undefined:v)));$('resume').disabled=false;return true}catch(e){alert('Não foi possível salvar os dados neste aparelho. Exporte uma cópia antes de sair.');return false}}
+let localSaveQueue=Promise.resolve(), localSaveGeneration=0;
+function saveStatus(text){const el=$('saveStatus');if(el)el.textContent=text}
+function persist(){
+ syncHighlightNames();
+ const target=state, meaningful=!!(target.inspectionId||Object.keys(target.property||{}).length||target.rooms?.length);
+ if(meaningful){target.inspectionId ||= uid();target.localAutosaved=true}
+ const snapshot=JSON.parse(JSON.stringify(target,(k,v)=>k==='aiPending'?undefined:v));
+ const generation=++localSaveGeneration;saveStatus('Salvando neste aparelho…');
+ const task=localSaveQueue.then(async()=>{
+  if(!db)throw new Error('Armazenamento ainda indisponível');
+  if(meaningful){await acimEnsureNumber(target);snapshot.sequence=target.sequence}
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('data','readwrite'), store=tx.objectStore('data');
+   store.put(snapshot,'draft');
+   if(meaningful){
+    const request=store.get(ACIM_LIBRARY_KEY);
+    request.onsuccess=()=>{
+     const lib=request.result||[], i=lib.findIndex(entry=>entry.id===snapshot.inspectionId);
+     const entry={id:snapshot.inspectionId,status:snapshot.status||'andamento',sequence:snapshot.sequence,createdAt:snapshot.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),property:snapshot.property,data:snapshot};
+     if(i<0)lib.unshift(entry);else lib[i]=entry;
+     store.put(lib,ACIM_LIBRARY_KEY);tx.savedLibrary=lib;
+    };
+   }
+   tx.oncomplete=()=>{if(tx.savedLibrary)inspectionLibrary=tx.savedLibrary;resolve()};
+   tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Gravação interrompida'));
+  });
+  $('resume').disabled=false;
+  if(generation===localSaveGeneration)saveStatus('Salvo neste aparelho');
+  return true;
+ }).catch(()=>{saveStatus('Não foi possível salvar. Mantenha o app aberto e exporte uma cópia.');return false});
+ localSaveQueue=task.then(()=>{});return task;
+}
+
 function fillProperty(){fields.forEach(f=>{if($(f))$(f).value=state.property[f]||''});updateRentalFields();const locked=state.status==='finalizada'||!!state.finalizedAt;$('code').readOnly=locked;$('code').setAttribute('aria-readonly',String(locked));$('codeHint').textContent=locked?'Código bloqueado: esta vistoria já foi finalizada.':'Pode ser alterado até a finalização.';$('inspectionNumber').textContent=acimNumber(state);$('inspectionStatus').value=state.status==='finalizada'?'finalizada':state.status==='aguardando'?'aguardando':'andamento';$('inspectionStatus').disabled=locked}
 
 function collectProperty(){fields.forEach(f=>{if(!$(f))return;if(f==='code'&&(state.status==='finalizada'||state.finalizedAt))return;state.property[f]=$(f).value.trim()});if(state.status!=='finalizada'&&!state.finalizedAt)state.status=$('inspectionStatus').value}
@@ -21,7 +53,7 @@ function propertyRequirements(report){
  return ['address','owner','date','type','code','purpose',...(report.itemWorkflow?['streetNumber','inspectionKind','inspector']:[])];
 }
 function renderRooms(){refreshInspectionReview();const out=$('roomList');out.innerHTML='';state.rooms.forEach((r,i)=>{const d=document.createElement('div');d.className='room';if(r.parentRoomId)d.style.marginLeft='18px';const label=document.createElement('span');label.textContent=`${i+1}. ${r.name||'Sem nome'} · ${r.photos.length} foto(s) · ${r.items?.length||0} item(ns)`;const b=document.createElement('button');b.className='secondary';b.textContent='Editar';b.onclick=()=>openEditor(i);d.append(label,b);out.append(d)});if(!state.rooms.length)out.innerHTML='<p class="hint">Nenhum cômodo registrado ainda.</p>'}
-function openEditor(i){cancelDictation();editing=i;$('editorTitle').textContent=i<0?'Novo cômodo':state.rooms[i].parentRoomId?state.rooms[i].name:`Editar cômodo ${i+1}`;$('roomName').value=i<0?'':state.rooms[i].name;$('notes').value=i<0?'':state.rooms[i].notes;$('highlightPositive').value=i<0?'':state.rooms[i].highlights?.positive||'';$('highlightNegative').value=i<0?'':state.rooms[i].highlights?.negative||'';$('analyze').disabled=!!state.rooms[i]?.aiPending;$('aiStatus').textContent='Analise somente fotos deste ambiente e revise a descrição.';$('photos').value='';$('deleteRoom').classList.toggle('hidden',i<0);const parent=state.rooms.find(r=>r.id===currentRoom()?.parentRoomId);$('roomName').readOnly=!!parent;$('backToParentRoom').classList.toggle('hidden',!parent);$('parentDescription').classList.toggle('hidden',!parent);$('parentDescriptionText').textContent=parent?.notes||'Sem descrição registrada no ambiente principal.';renderPhotos();renderItems();renderSuggestion();show('editor')}
+function openEditor(i){cancelDictation();editing=i;$('editorTitle').textContent=i<0?'Novo cômodo':state.rooms[i].parentRoomId?state.rooms[i].name:`Editar cômodo ${i+1}`;$('roomName').value=i<0?'':state.rooms[i].name;$('notes').value=i<0?'':state.rooms[i].notes;$('highlightPositive').value=i<0?'':state.rooms[i].highlights?.positive||'';$('highlightNegative').value=i<0?'':state.rooms[i].highlights?.negative||'';$('analyze').disabled=!!state.rooms[i]?.aiPending;$('aiStatus').textContent='Analise somente fotos deste ambiente e revise a descrição.';$('photos').value='';$('deleteRoom').classList.toggle('hidden',i<0);const parent=state.rooms.find(r=>r.id===currentRoom()?.parentRoomId);$('roomName').readOnly=!!parent;$('backToParentRoom').classList.toggle('hidden',!parent);$('parentDescription').classList.toggle('hidden',!parent);$('parentDescriptionText').textContent=parent?.notes||'Sem descrição registrada no ambiente principal.';renderPhotos();renderItems();renderSuggestion();show('editor');restoreItemDraft()}
 function currentRoom(){return editing<0?null:state.rooms[editing]}
 function collectRoomHighlights(room){if(!room.parentRoomId)return;room.highlights={positive:$('highlightPositive').value.trim(),negative:$('highlightNegative').value.trim()}}
 function syncHighlightNames(){for(const room of state.rooms||[]){if(!room.parentRoomId)continue;const parent=state.rooms.find(r=>r.id===room.parentRoomId);if(parent)room.name=parent.name+' — DESTAQUES'}}
@@ -94,6 +126,7 @@ if(!validKeyCount(state.property.keyCount)){fillProperty();show('property');vali
 if(state.itemWorkflow&&propertyRequirements(state).some(field=>!state.property[field])){
  fillProperty();show('property');validateProperty();return;
 }
+if(state.itemEditorDraft){alert('Há um item em edição. Abra o ambiente correspondente e salve ou descarte esse item antes de finalizar.');return}
 const unreviewed=state.rooms.filter(room=>room.aiSuggestion);
 if(unreviewed.length)return alert('Revise ou descarte a sugestão da IA em: '+unreviewed.map(room=>room.name).join(', ')+'.');
 const emptyItems=missingItemRooms();
@@ -154,7 +187,7 @@ for(const [buttonId,fieldId] of [['speak','notes'],['speakPositive','highlightPo
 }
 
 
-(async()=>{try{db=await openDB();state=await get('draft')||state;inspectionLibrary=await get(ACIM_LIBRARY_KEY)||[];if(!inspectionLibrary.length){let legacy;try{legacy=JSON.parse(localStorage.getItem(ACIM_LIBRARY_KEY)||'[]')}catch{legacy=[]}if(legacy.length){await acimSaveLibrary(legacy.map(x=>({id:x.id,status:x.status,createdAt:x.createdAt,updatedAt:x.updatedAt,property:x.property,data:x.data||x})));localStorage.removeItem(ACIM_LIBRARY_KEY)}}const recovery=sessionStorage.getItem('acim_camera_room');if(recovery){sessionStorage.removeItem('acim_camera_room');const index=state.rooms?.findIndex(r=>r.id===recovery);if(index>=0){openEditor(index);$('aiStatus').textContent='Rascunho recuperado. Se a câmera foi interrompida pelo celular, tire a foto pelo aplicativo Câmera e importe pela galeria.'}}state.rooms=state.rooms||[];await acimMigrateNumbers();fillProperty();$('resume').disabled=false;if(location.protocol==='file:')$('aiStatus').textContent='Modo de teste local: cadastro, fotos e PDF funcionam; para analisar fotos com IA é necessário publicar e configurar o servidor.'}catch(e){alert('Seu navegador não permitiu salvar dados localmente. Ative o armazenamento do navegador e recarregue.')}if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+(async()=>{try{db=await openDB();state=await get('draft')||state;inspectionLibrary=await get(ACIM_LIBRARY_KEY)||[];if(!inspectionLibrary.length){let legacy;try{legacy=JSON.parse(localStorage.getItem(ACIM_LIBRARY_KEY)||'[]')}catch{legacy=[]}if(legacy.length){await acimSaveLibrary(legacy.map(x=>({id:x.id,status:x.status,createdAt:x.createdAt,updatedAt:x.updatedAt,property:x.property,data:x.data||x})));localStorage.removeItem(ACIM_LIBRARY_KEY)}}const recovery=sessionStorage.getItem('acim_camera_room');if(recovery){sessionStorage.removeItem('acim_camera_room');const index=state.rooms?.findIndex(r=>r.id===recovery);if(index>=0){openEditor(index);$('aiStatus').textContent='Rascunho recuperado. Se a câmera foi interrompida pelo celular, tire a foto pelo aplicativo Câmera e importe pela galeria.'}}state.rooms=state.rooms||[];await acimMigrateNumbers();fillProperty();$('resume').disabled=false;saveStatus(state.inspectionId?'Salvo neste aparelho':'Nenhuma alteração pendente neste aparelho');if(location.protocol==='file:')$('aiStatus').textContent='Modo de teste local: cadastro, fotos e PDF funcionam; para analisar fotos com IA é necessário publicar e configurar o servidor.'}catch(e){alert('Seu navegador não permitiu salvar dados localmente. Ative o armazenamento do navegador e recarregue.')}if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
 
 
 // ===== ACIM V2: biblioteca de múltiplas vistorias =====
@@ -214,7 +247,7 @@ async function acimArchiveCurrent(status='andamento'){
 }
 async function acimOpenItem(id){
   id=decodeURIComponent(id);const item=acimLoadLibrary().find(x=>x.id===id); if(!item)return;
-  if(item.data?.sharedRevision)return openSharedRecord(id,'library');
+  if(item.data?.sharedRevision&&!item.data.localAutosaved)return openSharedRecord(id,'library');
   state=JSON.parse(JSON.stringify(item.data||item)); state.inspectionId=item.id;state.sequence=item.sequence||state.sequence;if(item.status==='finalizada'){state.status='finalizada';state.finalizedAt=state.finalizedAt||item.updatedAt||new Date().toISOString()}
   if(await persist()){fillProperty();renderRooms();if(state.status==='finalizada'){reportReturnTo='library';buildReport();show('result')}else show(state.rooms?.length?'rooms':'property')}
 }
@@ -386,7 +419,31 @@ function comparisonPdf(a,b,names,ra,rb){
 
 async function captureEditor(){const name=$('roomName').value.trim();if(!name){alert('Informe o nome do cômodo antes de adicionar fotos.');return null}let room=currentRoom();if(!room){room={id:uid(),name,notes:$('notes').value.trim(),photos:[]};state.rooms.push(room);editing=state.rooms.length-1;$('deleteRoom').classList.remove('hidden')}else{if(room.name!==name)room.analysisStale=true;room.name=name;room.notes=$('notes').value.trim()}collectRoomHighlights(room);renderRoomHighlights();return await persist()?room:null}
 let autosaveTimer;
-for(const id of ['roomName','notes','highlightPositive','highlightNegative',...fields])$(id)?.addEventListener('input',()=>{clearTimeout(autosaveTimer);autosaveTimer=setTimeout(async()=>{if(!$('editor').classList.contains('hidden'))await captureEditor();else if(!$('property').classList.contains('hidden')){collectProperty();await persist()}},500)});
+function collectAutosave(){
+ if(!db||($('property').classList.contains('hidden')&&$('editor').classList.contains('hidden')))return false;
+ if(!$('property').classList.contains('hidden'))collectProperty();
+ if(!$('editor').classList.contains('hidden')){
+  const name=$('roomName').value.trim(),notes=$('notes').value.trim();
+  let room=currentRoom();
+  if(!room&&(name||notes)){room={id:uid(),name:name||'Cômodo sem nome',notes,photos:[]};state.rooms.push(room);editing=state.rooms.length-1}
+  if(room){if(room.name!==name&&name)room.analysisStale=true;room.name=name||room.name;room.notes=notes;collectRoomHighlights(room)}
+  if($('itemDialog').open&&activeItem){
+   const values={};for(const id of ['itemName','itemLocation','itemCondition','itemTest','itemNote','itemHighlight','itemTestDetails','itemTestSource','itemTestBy','itemTestDate'])values[id]=$(id).value;
+   state.itemEditorDraft={roomId:activeItem.room.id,itemId:activeItem.item?.id||null,values,photoIds:[...$('itemPhotos').querySelectorAll('input:checked')].map(input=>input.value)};
+  }
+ }
+ return true;
+}
+function autosaveNow(){if(collectAutosave())return persist();return Promise.resolve(false)}
+for(const id of ['roomName','notes','highlightPositive','highlightNegative',...fields]){
+ $(id)?.addEventListener('input',autosaveNow);
+ $(id)?.addEventListener('change',autosaveNow);
+}
+$('itemForm').addEventListener('input',autosaveNow);
+$('itemForm').addEventListener('change',autosaveNow);
+window.addEventListener('pagehide',autosaveNow);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)autosaveNow()});
+
 
 async function printReport(target){
  const root=$(target),other=target==='print'?'comparePrint':'print';$(other).replaceChildren();
@@ -543,8 +600,9 @@ $('addItem').onclick = async () => {
   $('addItem').disabled = false;
  }
 };
-$('cancelItem').onclick = () => $('itemDialog').close();
+$('cancelItem').onclick = async () => {delete state.itemEditorDraft;await persist();$('itemDialog').close()};
 $('itemDialog').addEventListener('close', () => {activeItem = null});
+$('itemDialog').addEventListener('cancel', event => {event.preventDefault();$('cancelItem').click()});
 $('itemForm').onsubmit = event => {
  event.preventDefault();
  return saveInspectionItem();
@@ -555,7 +613,7 @@ $('itemHome').onclick = async () => {
  const empty = !activeItem.item && !$('itemName').value.trim() && !$('itemLocation').value.trim() &&
   !$('itemCondition').value && !$('itemTest').value && !$('itemNote').value.trim() && !$('itemTestDetails').value.trim() && !$('itemTestBy').value.trim() && !$('itemTestDate').value &&
   !$('itemHighlight').value && !$('itemPhotos').querySelector('input:checked');
- if (empty) $('itemDialog').close();
+ if (empty) {delete state.itemEditorDraft;await persist();$('itemDialog').close();}
  else if (!$('itemForm').reportValidity() || !await saveInspectionItem()) return;
  await returnToHome();
 };
@@ -578,10 +636,11 @@ async function saveInspectionItem() {
   return;
  }
  const previous = room.items;
+ const pendingDraft=state.itemEditorDraft;delete state.itemEditorDraft;
  room.items = [...(previous || []).filter(entry => entry.id !== saved.id), saved];
  $('saveItem').disabled = true;
  try {
-  if (!await persist()) {room.items = previous;return}
+  if (!await persist()) {room.items = previous;state.itemEditorDraft=pendingDraft;return}
   $('itemDialog').close();
   renderItems();
   return true;
@@ -593,8 +652,9 @@ $('deleteItem').onclick = async () => {
  const {room, item} = activeItem;
  if (!item || !confirm('Excluir este item vistoriado?')) return;
  const previous = room.items;
+ const pendingDraft=state.itemEditorDraft;delete state.itemEditorDraft;
  room.items = previous.filter(entry => entry.id !== item.id);
- if (!await persist()) {room.items = previous;return}
+ if (!await persist()) {room.items = previous;state.itemEditorDraft=pendingDraft;return}
  $('itemDialog').close();
  renderItems();
 };
@@ -788,3 +848,11 @@ $('supplementFile').onchange = async event => {
 };
 
 function validKeyCount(value){return value == null || value === '' || (/^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)))}
+
+function restoreItemDraft(){
+ const draft=state.itemEditorDraft,room=currentRoom();
+ if(!draft||draft.roomId!==room?.id)return;
+ openItem(room,room.items?.find(item=>item.id===draft.itemId));
+ for(const [id,value] of Object.entries(draft.values||{}))if($(id)&&id.startsWith('item'))$(id).value=value;
+ for(const input of $('itemPhotos').querySelectorAll('input'))input.checked=draft.photoIds?.includes(input.value)||false;
+}
