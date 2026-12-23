@@ -1,5 +1,5 @@
-const CACHE = 'vistoria-v22';
-const ASSETS = ['./', './index.html', './app.js?v=22', './manifest.webmanifest', './icon.svg', './logo.jpg'];
+const CACHE = 'vistoria-v23';
+const ASSETS = ['./', './index.html', './app.js?v=23', './backup-pdf.mjs?v=23', './manifest.webmanifest', './icon.svg', './logo.jpg'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)

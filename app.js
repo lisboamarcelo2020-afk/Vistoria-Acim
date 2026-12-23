@@ -40,6 +40,7 @@ function persist(){
   });
   $('resume').disabled=false;
   if(generation===localSaveGeneration)saveStatus('Salvo neste aparelho');
+  if(meaningful)queueInspectionBackup(snapshot);
   return true;
  }).catch(()=>{saveStatus('Não foi possível salvar. Mantenha o app aberto e exporte uma cópia.');return false});
  localSaveQueue=task.then(()=>{});return task;
@@ -131,7 +132,7 @@ const unreviewed=state.rooms.filter(room=>room.aiSuggestion);
 if(unreviewed.length)return alert('Revise ou descarte a sugestão da IA em: '+unreviewed.map(room=>room.name).join(', ')+'.');
 const emptyItems=missingItemRooms();
 if(emptyItems.length&&!confirm('Ambientes sem itens vistoriados: '+emptyItems.map(room=>room.name).join(', ')+'. Finalizar assim?'))return;
-if(state.rooms.some(r=>r.aiPending))return alert('Aguarde a análise das fotos terminar.');const repeated=state.rooms.filter((r,i)=>r.notes?.trim()&&state.rooms.some((x,j)=>j<i&&x.notes?.trim()===r.notes.trim()));if(repeated.length&&!confirm('Há descrições iguais em cômodos diferentes: '+repeated.map(r=>r.name).join(', ')+'. Revise se correspondem às fotos. Continuar?'))return;const pending=state.rooms.filter(r=>(!r.notes?.trim()&&!r.items?.length)||(r.aiGenerated&&r.analysisStale));if(pending.length&&!confirm('Confira os ambientes sem descrição ou com fotos alteradas: '+pending.map(r=>r.name).join(', ')+'. Finalizar mesmo assim?'))return;if(!confirm('Finalizar esta vistoria? Você poderá reabrir depois.'))return;if(!await publishSharedReport()||!await acimArchiveCurrent('finalizada'))return;buildReport();show('result');if(state.sharedRevision)await openSharedRecord(state.inspectionId,'rooms')};$('pdf').onclick=async()=>{try{buildReport(sharedPreview?.report||state);if(sharedPreview?.history.length){const audit=document.createElement('p');audit.textContent='Último registro: '+auditLabel(sharedPreview.history[0]);$('print').append(audit)}await printReport('print')}catch(e){$('print').classList.remove('print-preparing');alert('Não foi possível preparar o PDF: '+e.message)}};$('editRooms').onclick=async()=>{if(sharedPreview){if(!sharedPreview.editable)return;const row=sharedPreview;if(!await acimArchiveCurrent(state.status||'andamento'))return;state=structuredClone(row.report);state.sharedRevision=row.revision;await persist()}renderRooms();show('rooms')};$('fresh').onclick=()=>$('new').click();
+if(state.rooms.some(r=>r.aiPending))return alert('Aguarde a análise das fotos terminar.');const repeated=state.rooms.filter((r,i)=>r.notes?.trim()&&state.rooms.some((x,j)=>j<i&&x.notes?.trim()===r.notes.trim()));if(repeated.length&&!confirm('Há descrições iguais em cômodos diferentes: '+repeated.map(r=>r.name).join(', ')+'. Revise se correspondem às fotos. Continuar?'))return;const pending=state.rooms.filter(r=>(!r.notes?.trim()&&!r.items?.length)||(r.aiGenerated&&r.analysisStale));if(pending.length&&!confirm('Confira os ambientes sem descrição ou com fotos alteradas: '+pending.map(r=>r.name).join(', ')+'. Finalizar mesmo assim?'))return;if(!confirm('Finalizar esta vistoria? Você poderá reabrir depois.'))return;if(!await publishSharedReport()||!await acimArchiveCurrent('finalizada'))return;const finished=state;await saveFinalInspectionFiles(finished);buildReport();show('result');if(finished.sharedRevision)await openSharedRecord(finished.inspectionId,'rooms')};$('pdf').onclick=async()=>{try{buildReport(sharedPreview?.report||state);if(sharedPreview?.history.length){const audit=document.createElement('p');audit.textContent='Último registro: '+auditLabel(sharedPreview.history[0]);$('print').append(audit)}await printReport('print')}catch(e){$('print').classList.remove('print-preparing');alert('Não foi possível preparar o PDF: '+e.message)}};$('editRooms').onclick=async()=>{if(sharedPreview){if(!sharedPreview.editable)return;const row=sharedPreview;if(!await acimArchiveCurrent(state.status||'andamento'))return;state=structuredClone(row.report);state.sharedRevision=row.revision;await persist()}renderRooms();show('rooms')};$('fresh').onclick=()=>$('new').click();
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`vistoria-${state.property.code||'imovel'}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
 let dictation=null;
 function cancelDictation(){
@@ -187,7 +188,7 @@ for(const [buttonId,fieldId] of [['speak','notes'],['speakPositive','highlightPo
 }
 
 
-(async()=>{try{db=await openDB();state=await get('draft')||state;inspectionLibrary=await get(ACIM_LIBRARY_KEY)||[];if(!inspectionLibrary.length){let legacy;try{legacy=JSON.parse(localStorage.getItem(ACIM_LIBRARY_KEY)||'[]')}catch{legacy=[]}if(legacy.length){await acimSaveLibrary(legacy.map(x=>({id:x.id,status:x.status,createdAt:x.createdAt,updatedAt:x.updatedAt,property:x.property,data:x.data||x})));localStorage.removeItem(ACIM_LIBRARY_KEY)}}const recovery=sessionStorage.getItem('acim_camera_room');if(recovery){sessionStorage.removeItem('acim_camera_room');const index=state.rooms?.findIndex(r=>r.id===recovery);if(index>=0){openEditor(index);$('aiStatus').textContent='Rascunho recuperado. Se a câmera foi interrompida pelo celular, tire a foto pelo aplicativo Câmera e importe pela galeria.'}}state.rooms=state.rooms||[];await acimMigrateNumbers();fillProperty();$('resume').disabled=false;saveStatus(state.inspectionId?'Salvo neste aparelho':'Nenhuma alteração pendente neste aparelho');if(location.protocol==='file:')$('aiStatus').textContent='Modo de teste local: cadastro, fotos e PDF funcionam; para analisar fotos com IA é necessário publicar e configurar o servidor.'}catch(e){alert('Seu navegador não permitiu salvar dados localmente. Ative o armazenamento do navegador e recarregue.')}if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+(async()=>{try{db=await openDB();backupFolder=await get('backupFolder');if(backupFolder)backupStatus('Pasta de backup: '+backupFolder.name+'.');state=await get('draft')||state;inspectionLibrary=await get(ACIM_LIBRARY_KEY)||[];if(!inspectionLibrary.length){let legacy;try{legacy=JSON.parse(localStorage.getItem(ACIM_LIBRARY_KEY)||'[]')}catch{legacy=[]}if(legacy.length){await acimSaveLibrary(legacy.map(x=>({id:x.id,status:x.status,createdAt:x.createdAt,updatedAt:x.updatedAt,property:x.property,data:x.data||x})));localStorage.removeItem(ACIM_LIBRARY_KEY)}}const recovery=sessionStorage.getItem('acim_camera_room');if(recovery){sessionStorage.removeItem('acim_camera_room');const index=state.rooms?.findIndex(r=>r.id===recovery);if(index>=0){openEditor(index);$('aiStatus').textContent='Rascunho recuperado. Se a câmera foi interrompida pelo celular, tire a foto pelo aplicativo Câmera e importe pela galeria.'}}state.rooms=state.rooms||[];await acimMigrateNumbers();fillProperty();$('resume').disabled=false;saveStatus(state.inspectionId?'Salvo neste aparelho':'Nenhuma alteração pendente neste aparelho');if(location.protocol==='file:')$('aiStatus').textContent='Modo de teste local: cadastro, fotos e PDF funcionam; para analisar fotos com IA é necessário publicar e configurar o servidor.'}catch(e){alert('Seu navegador não permitiu salvar dados localmente. Ative o armazenamento do navegador e recarregue.')}if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
 
 
 // ===== ACIM V2: biblioteca de múltiplas vistorias =====
@@ -445,7 +446,7 @@ window.addEventListener('pagehide',autosaveNow);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)autosaveNow()});
 
 
-async function printReport(target){
+async function prepareReport(target,report=sharedPreview?.report||state){
  const root=$(target),other=target==='print'?'comparePrint':'print';$(other).replaceChildren();
  const images=[...root.querySelectorAll('img')];await Promise.all(images.map(img=>img.decode().catch(()=>{})));
  const source=[...root.children];root.replaceChildren();root.classList.add('print-preparing');
@@ -472,10 +473,15 @@ async function printReport(target){
    part++;if(remaining||photoIndex<photos.length)newPage();
   }while(remaining||photoIndex<photos.length);
  }
- const pages=[...root.querySelectorAll('.report-page')];pages.forEach((p,i)=>p.querySelector('.page-number').textContent=`${(target==='print'?sharedPreview?.report?.property.code:null)||root.dataset.code||state.property.code||'ACIM'} • Página ${i+1} de ${pages.length}`);
- root.classList.remove('print-preparing');
- document.body.classList.toggle('compare-print',target==='comparePrint');
+ const pages=[...root.querySelectorAll('.report-page')];pages.forEach((p,i)=>p.querySelector('.page-number').textContent=`${(target==='print'?report.property.code:null)||root.dataset.code||state.property.code||'ACIM'} • Página ${i+1} de ${pages.length}`);
  await Promise.all([...root.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
+ return pages;
+}
+
+async function printReport(target){
+ await prepareReport(target);
+ $(target).classList.remove('print-preparing');
+ document.body.classList.toggle('compare-print',target==='comparePrint');
  window.print();
 }
 window.addEventListener('afterprint',()=>{document.body.classList.remove('compare-print');$('print').replaceChildren();$('comparePrint').replaceChildren()});
@@ -856,3 +862,154 @@ function restoreItemDraft(){
  for(const [id,value] of Object.entries(draft.values||{}))if($(id)&&id.startsWith('item'))$(id).value=value;
  for(const input of $('itemPhotos').querySelectorAll('input'))input.checked=draft.photoIds?.includes(input.value)||false;
 }
+
+let backupFolder;
+let backupTimer;
+let backupWrites = Promise.resolve();
+const pendingBackups = new Map();
+
+function backupStatus(message) {
+ $('backupStatus').textContent = message;
+}
+
+function backupFilename(report) {
+ // The internal ID stays stable if the property code or inspection date changes.
+ return 'vistoria-' + String(report.inspectionId).replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+async function writeBackupFile(folder, filename, contents) {
+ const file = await folder.getFileHandle(filename, { create: true });
+ const writer = await file.createWritable();
+ try {
+  await writer.write(contents);
+  await writer.close();
+ } catch (error) {
+  await writer.abort().catch(() => {});
+  throw error;
+ }
+}
+
+function enqueueBackupWrite(action) {
+ const task = backupWrites.then(action);
+ backupWrites = task.catch(() => {});
+ return task;
+}
+
+function queueInspectionBackup(snapshot) {
+ if (!backupFolder || !snapshot.inspectionId) return;
+ pendingBackups.set(backupFilename(snapshot), snapshot);
+ clearTimeout(backupTimer);
+ backupTimer = setTimeout(flushInspectionBackups, 450);
+}
+
+function flushInspectionBackups() {
+ clearTimeout(backupTimer);
+ return enqueueBackupWrite(async () => {
+  const folder = backupFolder;
+  if (!folder) return false;
+  try {
+   if (await folder.queryPermission({ mode: 'readwrite' }) !== 'granted') {
+    backupStatus('Backup pendente. Autorize a pasta novamente.');
+    return false;
+   }
+   for (const [name, snapshot] of pendingBackups) {
+    await writeBackupFile(folder, name + '.json', JSON.stringify(snapshot));
+    if (pendingBackups.get(name) === snapshot) pendingBackups.delete(name);
+   }
+   backupStatus('Backup salvo na pasta ' + folder.name + '.');
+   return true;
+  } catch {
+   backupStatus('Não foi possível gravar o backup. Confira a pasta e tente novamente.');
+   return false;
+  }
+ });
+}
+
+async function setupBackupFolder() {
+ if (!window.showDirectoryPicker) {
+  backupStatus('Use o Chrome ou o Edge no PC para escolher uma pasta de backup.');
+  return;
+ }
+ if (!db) {
+  backupStatus('Aguarde o carregamento da vistoria e tente novamente.');
+  return;
+ }
+ try {
+  const folder = await window.showDirectoryPicker({ mode: 'readwrite', id: 'vistoria-acim-backup' });
+  await put('backupFolder', folder);
+  backupFolder = folder;
+  backupStatus('Pasta de backup selecionada: ' + folder.name + '.');
+  if (state.inspectionId && await persist()) await flushInspectionBackups();
+ } catch (error) {
+  if (error.name !== 'AbortError') backupStatus('Não foi possível configurar a pasta de backup.');
+ }
+}
+
+async function saveFinalInspectionFiles(report) {
+ if (!backupFolder) {
+  backupStatus('Escolha a pasta de backup para salvar os arquivos neste PC.');
+  return;
+ }
+ const snapshot = structuredClone(report);
+ if (!snapshot.inspectionId) {
+  backupStatus('Abra a vistoria pelo histórico para salvar a cópia.');
+  return;
+ }
+ queueInspectionBackup(snapshot);
+ if (!await flushInspectionBackups()) return;
+ const folder = backupFolder;
+ const name = backupFilename(snapshot);
+ const root = $('print');
+ try {
+  backupStatus('Gerando o PDF para a pasta ' + folder.name + '…');
+  const { toCanvas, jsPDF } = await import('./backup-pdf.mjs?v=23');
+  buildReport(snapshot);
+  const pages = await prepareReport('print', snapshot);
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  for (const [index, page] of pages.entries()) {
+   const canvas = await toCanvas(page, { pixelRatio: 1.65, backgroundColor: '#fff', skipFonts: true });
+   if (index) pdf.addPage();
+   pdf.addImage(canvas.toDataURL('image/jpeg', 0.91), 'JPEG', 11, 12, 188, 271);
+   canvas.width = canvas.height = 1;
+  }
+  await enqueueBackupWrite(() => writeBackupFile(folder, name + '.pdf', pdf.output('blob')));
+  backupStatus('Backup e PDF salvos na pasta ' + folder.name + '.');
+ } catch {
+  backupStatus('Backup salvo. Não foi possível gravar o PDF. Use Salvar PDF e backup na pasta para tentar novamente.');
+ } finally {
+  root.classList.remove('print-preparing');
+  root.replaceChildren();
+ }
+}
+
+$('chooseBackupFolder').onclick = setupBackupFolder;
+$('retryBackup').onclick = async () => {
+ if (!backupFolder) return setupBackupFolder();
+ try {
+  if (await backupFolder.requestPermission({ mode: 'readwrite' }) !== 'granted') return;
+ } catch {
+  backupStatus('Não foi possível autorizar a pasta. Escolha a pasta novamente.');
+  return;
+ }
+ if (state.inspectionId) await persist();
+ await flushInspectionBackups();
+};
+$('saveFinalBackup').onclick = async event => {
+ const button = event.currentTarget;
+ button.disabled = true;
+ try {
+  const report = sharedPreview?.report || state;
+  if (!backupFolder) await setupBackupFolder();
+  if (backupFolder) {
+   if (await backupFolder.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+    backupStatus('Autorize a pasta para gravar o PDF e o backup.');
+    return;
+   }
+   await saveFinalInspectionFiles(report);
+  }
+ } catch {
+  backupStatus('Não foi possível acessar a pasta. Escolha a pasta novamente.');
+ } finally {
+  button.disabled = false;
+ }
+};
