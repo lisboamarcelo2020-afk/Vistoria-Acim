@@ -4,7 +4,7 @@ import {buildAnalysisInput} from './analysis-prompt.mjs';
 import {readFile,stat} from 'node:fs/promises';
 import {join,extname,resolve,sep} from 'node:path';
 const root=new URL('.',import.meta.url).pathname,port=Number(process.env.PORT||3000);
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.jpg':'image/jpeg','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.jpg':'image/jpeg','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
 const server=http.createServer(async(req,res)=>{
  if(await sharedInspections(req,res,send))return;
@@ -29,7 +29,7 @@ const server=http.createServer(async(req,res)=>{
  }
  if(req.method!=='GET')return send(res,405,{error:'Método não permitido'});
  const path=new URL(req.url,'http://localhost').pathname.match(/^\/(?:index-vistoria\.html)?$/)?'index.html':decodeURIComponent(new URL(req.url,'http://localhost').pathname.slice(1));
- if(!['index.html','index-vistoria.html','app.js','sw.js','logo.jpg','icon.svg','manifest.webmanifest'].includes(path))return send(res,404,{error:'Arquivo não encontrado'});
+ if(!['index.html','index-vistoria.html','app.js','backup-pdf.mjs','sw.js','logo.jpg','icon.svg','manifest.webmanifest'].includes(path))return send(res,404,{error:'Arquivo não encontrado'});
  try{const file=resolve(root,path);if(!file.startsWith(resolve(root)+sep))return send(res,403,{error:'Acesso não permitido'});const bytes=await readFile(file);const headers={'Content-Type':types[extname(file)]||'application/octet-stream'};if(path==='index.html'||path==='sw.js')headers['Cache-Control']='no-cache';res.writeHead(200,headers);res.end(bytes)}catch(e){send(res,404,{error:'Arquivo não encontrado'})}
 });
 server.listen(port,()=>console.log(`Vistoria disponível em http://localhost:${port}`));
